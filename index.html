@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Estrellas vs Globos</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #87CEEB; /* Color cielo */
+            touch-action: none; /* Previene el scroll en móviles al jugar */
+            font-family: 'Comic Sans MS', 'Chalkboard SE', sans-serif;
+        }
+        #gameCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+        .interactive {
+            pointer-events: auto;
+        }
+        .hidden {
+            display: none !important;
+        }
+        .text-shadow {
+            text-shadow: 2px 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Lienzo del juego -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Interfaz del juego (HUD) -->
+    <div id="hud" class="absolute top-0 left-0 w-full p-4 flex justify-between items-start pointer-events-none hidden">
+        <div class="text-3xl font-bold text-yellow-300 text-shadow">
+            Puntos: <span id="scoreDisplay">0</span>
+        </div>
+        <div class="text-3xl font-bold text-red-400 text-shadow">
+            Vidas: <span id="livesDisplay">❤️❤️❤️</span>
+        </div>
+    </div>
+
+    <!-- Pantalla de Inicio -->
+    <div id="startScreen" class="ui-layer bg-black bg-opacity-40 backdrop-blur-sm">
+        <div class="bg-white p-8 rounded-3xl shadow-2xl text-center max-w-md interactive transform transition-transform hover:scale-105">
+            <h1 class="text-5xl font-extrabold text-blue-500 mb-4">🚀 ¡Estrellas vs Globos! 🎈</h1>
+            <p class="text-xl text-gray-600 mb-6">Mueve el cohete y dispara estrellas para reventar todos los globos. ¡No dejes que toquen el suelo!</p>
+            <button id="startBtn" class="bg-green-500 hover:bg-green-600 text-white font-bold py-4 px-8 rounded-full text-2xl shadow-lg transform transition active:scale-95">
+                ¡Jugar Ahora!
+            </button>
+            <p class="mt-4 text-sm text-gray-400">Controles: Arrastra el dedo, usa el ratón o las flechas ⬅️ ➡️</p>
+        </div>
+    </div>
+
+    <!-- Pantalla de Juego Terminado -->
+    <div id="gameOverScreen" class="ui-layer bg-black bg-opacity-60 backdrop-blur-sm hidden">
+        <div class="bg-white p-8 rounded-3xl shadow-2xl text-center max-w-md interactive">
+            <h1 class="text-5xl font-extrabold text-red-500 mb-4">¡Oh no! 💥</h1>
+            <p class="text-2xl text-gray-700 mb-2">Se escaparon los globos.</p>
+            <p class="text-3xl font-bold text-yellow-500 mb-6">Tu puntuación: <span id="finalScore">0</span></p>
+            <button id="restartBtn" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-4 px-8 rounded-full text-2xl shadow-lg transform transition active:scale-95">
+                ¡Volver a intentar! 🔄
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Elementos de la UI
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const hud = document.getElementById('hud');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const livesDisplay = document.getElementById('livesDisplay');
+        const finalScore = document.getElementById('finalScore');
+        const startBtn = document.getElementById('startBtn');
+        const restartBtn = document.getElementById('restartBtn');
+
+        // Variables del juego
+        let gameActive = false;
+        let score = 0;
+        let lives = 3;
+        let frames = 0;
+        let animationId;
+
+        // Arrays para guardar los objetos en pantalla
+        let projectiles = [];
+        let balloons = [];
+        let particles = [];
+
+        // Ajustar el tamaño del canvas a la pantalla
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // Objeto Jugador (Cohete)
+        const player = {
+            x: canvas.width / 2,
+            y: canvas.height - 80,
+            size: 60, // Tamaño del emoji
+            speed: 8,
+            targetX: canvas.width / 2,
+            autoShootTimer: 0,
+            
+            draw() {
+                ctx.font = `${this.size}px Arial`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText("🚀", this.x, this.y);
+            },
+            
+            update() {
+                // Movimiento suave hacia el objetivo (ratón o dedo)
+                const dx = this.targetX - this.x;
+                this.x += dx * 0.15; // Interpolación para movimiento suave
+
+                // Mantener al jugador dentro de la pantalla
+                if (this.x < this.size / 2) this.x = this.size / 2;
+                if (this.x > canvas.width - this.size / 2) this.x = canvas.width - this.size / 2;
+
+                // Actualizar posición Y por si la pantalla cambió de tamaño
+                this.y = canvas.height - 80;
+
+                this.draw();
+
+                // Disparo automático cada ciertos frames
+                this.autoShootTimer++;
+                if (this.autoShootTimer % 15 === 0 && gameActive) { // Velocidad de disparo
+                    this.shoot();
+                }
+            },
+
+            shoot() {
+                projectiles.push(new Projectile(this.x, this.y - 30));
+            }
+        };
+
+        // Clase Proyectil (Estrella Mágica)
+        class Projectile {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.size = 25;
+                this.speed = 10;
+                this.markedForDeletion = false;
+                this.angle = 0;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                ctx.font = `${this.size}px Arial`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText("⭐", 0, 0);
+                ctx.restore();
+            }
+
+            update() {
+                this.y -= this.speed;
+                this.angle += 0.1; // Hacer que la estrella gire
+                if (this.y < 0 - this.size) this.markedForDeletion = true;
+                this.draw();
+            }
+        }
+
+        // Clase Globo (Enemigo amigable)
+        class Balloon {
+            constructor() {
+                this.size = Math.random() * 20 + 40; // Tamaño entre 40 y 60
+                this.x = Math.random() * (canvas.width - this.size * 2) + this.size;
+                this.y = -this.size;
+                // Los globos caen más rápido a medida que aumenta la puntuación
+                this.speed = Math.random() * 2 + 1.5 + (score * 0.02); 
+                this.markedForDeletion = false;
+                this.colorEmoji = ["🎈", "🎈", "🎈", "💖", "💙", "💛"][Math.floor(Math.random() * 6)];
+                this.wobble = Math.random() * Math.PI * 2; // Movimiento ondulante
+            }
+
+            draw() {
+                ctx.font = `${this.size}px Arial`;
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                // Añadir un pequeño balanceo horizontal
+                let wobbleX = this.x + Math.sin(this.wobble) * 20;
+                ctx.fillText(this.colorEmoji, wobbleX, this.y);
+            }
+
+            update() {
+                this.y += this.speed;
+                this.wobble += 0.05;
+
+                // Si el globo toca el suelo
+                if (this.y > canvas.height + this.size) {
+                    this.markedForDeletion = true;
+                    loseLife();
+                }
+                this.draw();
+            }
+        }
+
+        // Clase Partícula (Efecto cuando un globo explota)
+        class Particle {
+            constructor(x, y, color) {
+                this.x = x;
+                this.y = y;
+                this.size = Math.random() * 8 + 3;
+                this.speedX = (Math.random() - 0.5) * 8;
+                this.speedY = (Math.random() - 0.5) * 8;
+                this.color = color;
+                this.life = 1.0; // Opacidad
+            }
+
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.life;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+
+            update() {
+                this.x += this.speedX;
+                this.y += this.speedY;
+                this.life -= 0.03; // La partícula se desvanece
+                if (this.life <= 0) this.markedForDeletion = true;
+                this.draw();
+            }
+        }
+
+        // Controles: Ratón / Táctil
+        function movePlayer(e) {
+            if (!gameActive) return;
+            let clientX;
+            if (e.type === 'touchmove' || e.type === 'touchstart') {
+                clientX = e.touches[0].clientX;
+            } else {
+                clientX = e.clientX;
+            }
+            player.targetX = clientX;
+        }
+
+        window.addEventListener('mousemove', movePlayer);
+        window.addEventListener('touchmove', movePlayer, { passive: false }); // Passive false para evitar scroll
+        window.addEventListener('touchstart', movePlayer, { passive: false });
+
+        // Controles: Teclado
+        const keys = { ArrowLeft: false, ArrowRight: false };
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'ArrowLeft') keys.ArrowLeft = true;
+            if (e.code === 'ArrowRight') keys.ArrowRight = true;
+        });
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'ArrowLeft') keys.ArrowLeft = false;
+            if (e.code === 'ArrowRight') keys.ArrowRight = false;
+        });
+
+        // Crear partículas de explosión
+        function createExplosion(x, y) {
+            const colors = ['#FF6B6B', '#4ECDC4', '#FFE66D', '#FF8ED4', '#ffffff'];
+            for (let i = 0; i < 15; i++) {
+                const randomColor = colors[Math.floor(Math.random() * colors.length)];
+                particles.push(new Particle(x, y, randomColor));
+            }
+        }
+
+        // Detectar colisiones (Círculos simples)
+        function checkCollisions() {
+            balloons.forEach(balloon => {
+                projectiles.forEach(projectile => {
+                    // Posición real del globo (con su balanceo)
+                    let balloonX = balloon.x + Math.sin(balloon.wobble) * 20;
+                    
+                    let dx = balloonX - projectile.x;
+                    let dy = balloon.y - projectile.y;
+                    let distance = Math.sqrt(dx * dx + dy * dy);
+
+                    // Si la distancia es menor que la suma de sus radios (aproximados)
+                    if (distance < balloon.size / 2 + projectile.size / 2) {
+                        balloon.markedForDeletion = true;
+                        projectile.markedForDeletion = true;
+                        createExplosion(balloonX, balloon.y);
+                        score += 10;
+                        scoreDisplay.innerText = score;
+                    }
+                });
+            });
+        }
+
+        // Función para perder una vida
+        function loseLife() {
+            if (!gameActive) return;
+            lives--;
+            updateLivesDisplay();
+            
+            // Efecto visual de daño (pantalla roja parpadea)
+            ctx.fillStyle = 'rgba(255, 0, 0, 0.3)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            if (lives <= 0) {
+                gameOver();
+            }
+        }
+
+        function updateLivesDisplay() {
+            let hearts = "";
+            for (let i = 0; i < lives; i++) hearts += "❤️";
+            for (let i = lives; i < 3; i++) hearts += "🤍"; // Corazones vacíos
+            livesDisplay.innerText = hearts;
+        }
+
+        // Bucle principal del juego
+        function animate() {
+            if (!gameActive) return;
+
+            // Limpiar pantalla y dibujar cielo
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Dibujar nubes de fondo decorativas (simple)
+            ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
+            ctx.font = "100px Arial";
+            ctx.fillText("☁️", canvas.width * 0.2, canvas.height * 0.3);
+            ctx.fillText("☁️", canvas.width * 0.8, canvas.height * 0.2);
+            ctx.fillText("☁️", canvas.width * 0.5, canvas.height * 0.6);
+
+            // Control de teclado continuo
+            if (keys.ArrowLeft) player.targetX -= 10;
+            if (keys.ArrowRight) player.targetX += 10;
+
+            // Añadir nuevos globos
+            frames++;
+            // Aumentar la frecuencia de aparición según los puntos
+            let spawnRate = Math.max(30, 80 - Math.floor(score / 50)); 
+            if (frames % spawnRate === 0) {
+                balloons.push(new Balloon());
+            }
+
+            // Actualizar entidades
+            player.update();
+
+            projectiles.forEach(p => p.update());
+            projectiles = projectiles.filter(p => !p.markedForDeletion);
+
+            balloons.forEach(b => b.update());
+            balloons = balloons.filter(b => !b.markedForDeletion);
+
+            particles.forEach(p => p.update());
+            particles = particles.filter(p => !p.markedForDeletion);
+
+            checkCollisions();
+
+            animationId = requestAnimationFrame(animate);
+        }
+
+        // Iniciar el juego
+        function startGame() {
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            hud.classList.remove('hidden');
+            
+            score = 0;
+            lives = 3;
+            frames = 0;
+            projectiles = [];
+            balloons = [];
+            particles = [];
+            player.targetX = canvas.width / 2;
+            player.x = canvas.width / 2;
+            
+            scoreDisplay.innerText = score;
+            updateLivesDisplay();
+            
+            gameActive = true;
+            animate();
+        }
+
+        // Terminar el juego
+        function gameOver() {
+            gameActive = false;
+            cancelAnimationFrame(animationId);
+            hud.classList.add('hidden');
+            gameOverScreen.classList.remove('hidden');
+            finalScore.innerText = score;
+        }
+
+        // Eventos de botones
+        startBtn.addEventListener('click', startGame);
+        restartBtn.addEventListener('click', startGame);
+
+        // Dibujo inicial (antes de jugar)
+        ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
+        ctx.font = "100px Arial";
+        ctx.fillText("☁️", canvas.width * 0.2, canvas.height * 0.3);
+        ctx.fillText("☁️", canvas.width * 0.8, canvas.height * 0.2);
+
+    </script>
+</body>
+</html>
